@@ -244,6 +244,7 @@ class MediaDownloadWorker(
                 savedCount = savedFileCount,
                 mimeType = lastMimeType,
                 relativeDir = lastRelativeDir,
+                clickAction = settings.completionClickAction,
             )
             val toastMessage = when {
                 primaryKind == MediaKind.GIF && settings.gifPreset == GifQualityPreset.BOTH_GIF_AND_MP4 && totalItems == 1 ->

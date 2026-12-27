@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import com.xdrop.app.notification.DownloadNotifications
 import com.xdrop.app.worker.MediaDownloadWorker
 
 class ShareReceiverActivity : Activity() {
@@ -19,12 +20,24 @@ class ShareReceiverActivity : Activity() {
         }
 
         val enqueued = MediaDownloadWorker.enqueue(applicationContext, sharedText)
-        val toastText = if (enqueued) {
-            "已加入 XDrop 后台保存"
-        } else {
-            "未识别到 X 推文链接"
+        val notificationsAllowed = DownloadNotifications.areNotificationsAllowed(applicationContext)
+        val promotionAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA ||
+            DownloadNotifications.canPostPromoted(applicationContext)
+        val toastText = when {
+            !enqueued -> "未识别到 X 推文链接"
+            !notificationsAllowed -> "已加入保存；通知未开启，进度和完成提醒无法上岛"
+            !promotionAllowed -> "已加入保存；系统实时更新未开启，进度不会上岛"
+            else -> "已加入 XDrop 后台保存"
         }
-        Toast.makeText(applicationContext, toastText, Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            applicationContext,
+            toastText,
+            if (enqueued && (!notificationsAllowed || !promotionAllowed)) {
+                Toast.LENGTH_LONG
+            } else {
+                Toast.LENGTH_SHORT
+            },
+        ).show()
 
         finish()
         disableExitTransition()

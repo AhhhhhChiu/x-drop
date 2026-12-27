@@ -74,14 +74,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.xdrop.app.R
 import com.xdrop.app.data.AppSettings
 import com.xdrop.app.data.AppSettingsStore
 import com.xdrop.app.data.DownloadHistoryStore
 import com.xdrop.app.data.DownloadRecord
 import com.xdrop.app.data.DownloadStatus
+import com.xdrop.app.data.CompletionClickAction
 import com.xdrop.app.data.GifQualityPreset
 import com.xdrop.app.network.FxTwitterClient
+import com.xdrop.app.notification.DownloadNotifications
+import com.xdrop.app.share.MediaShareIntents
 import com.xdrop.app.worker.MediaDownloadWorker
 import kotlinx.coroutines.launch
 
@@ -98,10 +102,20 @@ fun MainScreen() {
     var hasNotificationPermission by remember {
         mutableStateOf(isNotificationPermissionGranted(context))
     }
+    var hasPromotionPermission by remember {
+        mutableStateOf(isPromotionPermissionGranted(context))
+    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasNotificationPermission = granted || isNotificationPermissionGranted(context)
+        hasPromotionPermission = isPromotionPermissionGranted(context)
+    }
+
+    LifecycleResumeEffect(Unit) {
+        hasNotificationPermission = isNotificationPermissionGranted(context)
+        hasPromotionPermission = isPromotionPermissionGranted(context)
+        onPauseOrDispose { }
     }
 
     fun submit(rawText: String, retryRecordId: String? = null) {
@@ -152,9 +166,17 @@ fun MainScreen() {
                 HeaderSection(
                     gifPresetLabel = settings.gifPreset.shortLabel,
                     showNotificationPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission,
+                    showPromotionPrompt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+                        hasNotificationPermission &&
+                        !hasPromotionPermission,
                     onRequestNotification = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    onOpenPromotion = {
+                        if (!DownloadNotifications.openPromotionSettings(context)) {
+                            Toast.makeText(context, "无法打开实时更新设置", Toast.LENGTH_SHORT).show()
                         }
                     },
                     onOpenSettings = { showSettingsSheet = true },
@@ -218,7 +240,14 @@ fun MainScreen() {
                     DownloadRecordCard(
                         record = record,
                         onOpen = { openSavedMedia(context, record.savedUri, record.mimeType) },
-                        onShare = { shareSavedMedia(context, record.savedUri, record.mimeType) },
+                        onShare = {
+                            shareSavedMedia(
+                                context,
+                                record.savedUri,
+                                record.mimeType,
+                                settings.completionClickAction,
+                            )
+                        },
                         onRetry = { submit(record.inputUrl, retryRecordId = record.id) },
                     )
                 }
@@ -239,6 +268,9 @@ fun MainScreen() {
                 onSelectPreset = { preset ->
                     scope.launch { AppSettingsStore.setGifPreset(context, preset) }
                 },
+                onSelectClickAction = { action ->
+                    scope.launch { AppSettingsStore.setCompletionClickAction(context, action) }
+                },
                 onSaveCustomApi = { url ->
                     scope.launch {
                         AppSettingsStore.setCustomApiBaseUrl(context, url)
@@ -255,7 +287,9 @@ fun MainScreen() {
 private fun HeaderSection(
     gifPresetLabel: String,
     showNotificationPrompt: Boolean,
+    showPromotionPrompt: Boolean,
     onRequestNotification: () -> Unit,
+    onOpenPromotion: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Column(
@@ -296,6 +330,23 @@ private fun HeaderSection(
                         )
                     }
                 }
+                AnimatedVisibility(visible = showPromotionPrompt) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onOpenPromotion),
+                    ) {
+                        Text(
+                            text = "开启实时更新",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 FilledTonalIconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier.size(38.dp),
@@ -329,6 +380,7 @@ private fun HeaderSection(
 private fun SettingsSheetContent(
     settings: AppSettings,
     onSelectPreset: (GifQualityPreset) -> Unit,
+    onSelectClickAction: (CompletionClickAction) -> Unit,
     onSaveCustomApi: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -401,6 +453,77 @@ private fun SettingsSheetContent(
                             )
                             Text(
                                 text = preset.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "当前",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "保存完成通知 / 分享按钮行为",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            CompletionClickAction.entries.forEach { action ->
+                val selected = settings.completionClickAction == action
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = if (selected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSelectClickAction(action) },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = action.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                            Text(
+                                text = action.description,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (selected) {
                                     MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
@@ -891,7 +1014,12 @@ private fun openSavedMedia(context: Context, uriString: String?, mimeType: Strin
     }
 }
 
-private fun shareSavedMedia(context: Context, uriString: String?, mimeType: String) {
+private fun shareSavedMedia(
+    context: Context,
+    uriString: String?,
+    mimeType: String,
+    clickAction: CompletionClickAction,
+) {
     if (uriString.isNullOrBlank()) {
         Toast.makeText(context, "文件地址无效", Toast.LENGTH_SHORT).show()
         return
@@ -902,12 +1030,15 @@ private fun shareSavedMedia(context: Context, uriString: String?, mimeType: Stri
         else -> "分享图片"
     }
     val result = runCatching {
-        val target = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, Uri.parse(uriString))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(target, title))
+        context.startActivity(
+            MediaShareIntents.shareActionIntent(
+                context = context,
+                uri = Uri.parse(uriString),
+                mimeType = mimeType,
+                shareTitle = title,
+                action = clickAction,
+            ),
+        )
     }
     if (result.isFailure) {
         Toast.makeText(context, "无法分享文件，可能已被删除", Toast.LENGTH_SHORT).show()
@@ -936,6 +1067,11 @@ private fun isNotificationPermissionGranted(context: Context): Boolean {
     } else {
         true
     }
+}
+
+private fun isPromotionPermissionGranted(context: Context): Boolean {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA ||
+        DownloadNotifications.canPostPromoted(context)
 }
 
 private fun formatRelativeTime(epochMs: Long): String {

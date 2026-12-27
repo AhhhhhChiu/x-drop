@@ -57,8 +57,27 @@ enum class GifQualityPreset(
     ),
 }
 
+enum class CompletionClickAction(
+    val title: String,
+    val description: String,
+) {
+    WECHAT_FRIEND(
+        title = "微信好友",
+        description = "点成功通知/超级岛或 XDrop 的分享按钮，直接进入微信「发送给朋友」；未安装时回退系统分享",
+    ),
+    SYSTEM_SHARE(
+        title = "系统分享",
+        description = "成功通知点击与分享按钮都使用 Android 系统分享面板",
+    ),
+    OPEN_FILE(
+        title = "打开文件",
+        description = "成功通知/超级岛点击直接打开文件；分享按钮仍使用系统分享",
+    ),
+}
+
 data class AppSettings(
     val gifPreset: GifQualityPreset = GifQualityPreset.WECHAT_EMOJI,
+    val completionClickAction: CompletionClickAction = CompletionClickAction.WECHAT_FRIEND,
     val customApiBaseUrl: String = "",
 ) {
     val effectiveApiBaseUrl: String
@@ -77,6 +96,7 @@ data class AppSettings(
 object AppSettingsStore {
 
     private val KEY_GIF_PRESET = stringPreferencesKey("gif_preset")
+    private val KEY_COMPLETION_CLICK_ACTION = stringPreferencesKey("completion_click_action")
     private val KEY_CUSTOM_API_BASE_URL = stringPreferencesKey("custom_api_base_url")
 
     fun settingsFlow(context: Context): Flow<AppSettings> {
@@ -84,9 +104,14 @@ object AppSettingsStore {
             val presetName = prefs[KEY_GIF_PRESET]
             val preset = GifQualityPreset.entries.firstOrNull { it.name == presetName }
                 ?: GifQualityPreset.WECHAT_EMOJI
+            val clickActionName = prefs[KEY_COMPLETION_CLICK_ACTION]
+            val clickAction = CompletionClickAction.entries.firstOrNull {
+                it.name == clickActionName
+            } ?: CompletionClickAction.WECHAT_FRIEND
             val customUrl = prefs[KEY_CUSTOM_API_BASE_URL].orEmpty()
             AppSettings(
                 gifPreset = preset,
+                completionClickAction = clickAction,
                 customApiBaseUrl = customUrl,
             )
         }
@@ -99,6 +124,15 @@ object AppSettingsStore {
     suspend fun setGifPreset(context: Context, preset: GifQualityPreset) {
         context.applicationContext.xdropSettingsDataStore.edit { prefs ->
             prefs[KEY_GIF_PRESET] = preset.name
+        }
+    }
+
+    suspend fun setCompletionClickAction(
+        context: Context,
+        action: CompletionClickAction,
+    ) {
+        context.applicationContext.xdropSettingsDataStore.edit { prefs ->
+            prefs[KEY_COMPLETION_CLICK_ACTION] = action.name
         }
     }
 

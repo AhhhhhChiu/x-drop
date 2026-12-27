@@ -13,7 +13,8 @@
 ## 设计理念与 80/20 边界（KISS）
 
 - **零打扰优先（Zero-UI Interruption）**：主使用路径不弹任何全屏界面。透明跳板 `Activity` 接单入队后立即销毁，状态反馈收口至轻 Toast 与系统通知。
-- **标准通知，不绑定厂商白名单**：不接入强制绑定企业开发者白名单审核的小米私有超级岛协议（`miui.focus.param`）；使用标准通知双渠道（静默进度渠道启用 Android 16+ 原生 `Notification.ProgressStyle` + `requestPromotedOngoing`，结果提醒渠道独立 ID 防止被前台服务退出时误撤回）。
+- **标准通知，不绑定厂商白名单**：不接入强制绑定企业开发者白名单审核的小米私有超级岛协议（`miui.focus.param`）；使用标准通知双渠道（进度通知启用 Android 16+ 原生 `Notification.ProgressStyle` + `requestPromotedOngoing`，并在运行时适配 Android 16/17 不同的提升资格；保存成功和失败也以短暂保留的可提升结果态上岛，结果提醒渠道独立 ID 防止被前台服务退出时误撤回）。
+- **保存成功直达微信好友**：保存完成通知/超级岛以及 XDrop 的分享按钮默认直接打开微信 `ShareImgUI` 的「发送给朋友」界面；微信未安装或组件不可用时回退系统分享。可在偏好设置中切换为「系统分享」或「打开文件」。
 - **极致轻量的依赖与工程克制**：不引入 Hilt/Dagger、Room、Retrofit、FFmpegKit 及臃肿的 `material-icons-extended`；仅保留 `Jetpack Compose (Material 3)` + `WorkManager` + `OkHttp` + `kotlinx.serialization` + `Preferences DataStore`。
 - **克制的非目标（Out of Scope / Won't Do）**：
   - **不做 X 账号登录与锁推（Protected）抓取**：不内嵌 WebView 抓取个人 Cookie，彻底杜绝账号风控风险；仅处理公开推文（含公开 NSFW 内容）。
@@ -78,7 +79,7 @@ flowchart LR
 - [x] **Phase 1 — 分享直下 MP4 最小闭环与单页极简 UI**
   - 透明 `ShareReceiverActivity` + `TweetUrlParser` 分享文本/短链解析
   - `FxTwitterClient` 免用户名解析、`t.co` 还原、`quote` 穿透与最优 H.264 MP4 筛选
-  - `WorkManager` 加急下载、`MediaStore` 免权限落盘与原生通知（`ProgressStyle` + 独立完成渠道）
+  - `WorkManager` 加急下载、`MediaStore` 免权限落盘与原生通知（`ProgressStyle` + 可提升的进度/成功/失败态）
   - Compose Material 3 动态取色单页控制台
 - [x] **Phase 2 — 端侧真 GIF 表情包转码与静态原图保存**
   - 纯 Kotlin `Gif89aEncoder`（Median Cut 256 色量化 + LZW + 无限循环）与 `Mp4ToGifTranscoder`
